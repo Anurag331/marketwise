@@ -29,7 +29,7 @@ jobs:
         with:
           node-version: 20
 
-      - name: Fetch market prices
+      - name: Fetch market prices and NSE IPO issues
         run: node market-live.mjs
 
       - name: Commit and push data.json

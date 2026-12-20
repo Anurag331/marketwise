@@ -35,6 +35,17 @@ export const SYMBOLS = {
   silverUsd: "SI=F",
   brent: "BZ=F",
   usdinr: "USDINR=X",
+  reliance: "RELIANCE.NS",
+  tcs: "TCS.NS",
+  hdfcbank: "HDFCBANK.NS",
+  icicibank: "ICICIBANK.NS",
+  infosys: "INFY.NS",
+  larsentoubro: "LT.NS",
+};
+
+export const NSE_IPO_URLS = {
+  current: "https://www.nseindia.com/api/ipo-current-issue",
+  upcoming: "https://www.nseindia.com/api/all-upcoming-issues?category=ipo",
 };
 
 export function num(v, fallback) {
@@ -60,23 +71,59 @@ export function parseQuote(json) {
   if (!r || !r.meta) throw new Error("no data in response");
   const price = r.meta.regularMarketPrice;
   if (!Number.isFinite(price)) throw new Error("no price in response");
-  const closes = (r.indicators?.quote?.[0]?.close || []).filter((x) => Number.isFinite(x));
+  const rawCloses = r.indicators?.quote?.[0]?.close || [];
+  const closes = rawCloses.filter((x) => Number.isFinite(x));
   const prev = closes.length >= 2 ? closes[closes.length - 2] : r.meta.chartPreviousClose;
   const changePct = Number.isFinite(prev) && prev !== 0 ? ((price - prev) / prev) * 100 : null;
-  return { price, prev: Number.isFinite(prev) ? prev : null, changePct, time: r.meta.regularMarketTime || null };
+  const timestamps = r.timestamp || [];
+  const history = timestamps.flatMap((time, index) => {
+    const close = rawCloses[index];
+    return Number.isFinite(close) ? [{ time: time * 1000, close }] : [];
+  });
+  return { price, prev: Number.isFinite(prev) ? prev : null, changePct, time: r.meta.regularMarketTime || null, history };
 }
 
 async function fetchQuote(symbol) {
   const url =
     "https://query1.finance.yahoo.com/v8/finance/chart/" +
     encodeURIComponent(symbol) +
-    "?interval=1d&range=5d";
+    "?interval=1d&range=1y";
   const res = await fetch(url, {
     headers: { "User-Agent": "Mozilla/5.0 (market-live script)", Accept: "application/json" },
     signal: AbortSignal.timeout(10000),
   });
   if (!res.ok) throw new Error("HTTP " + res.status);
   return parseQuote(await res.json());
+}
+
+export async function fetchIpoIssues(url, fetchFn = fetch) {
+  const res = await fetchFn(url, {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36",
+      Accept: "application/json, text/plain, */*",
+      Referer: "https://www.nseindia.com/market-data/all-upcoming-issues-ipo",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error("NSE IPO feed HTTP " + res.status);
+  const records = await res.json();
+  if (!Array.isArray(records)) throw new Error("NSE IPO feed returned an unexpected response");
+  return records.flatMap((item) => {
+    if (!item || typeof item.companyName !== "string" || !item.companyName.trim()) return [];
+    const subscription = Number.parseFloat(item.noOfTime);
+    return [{
+      companyName: item.companyName.trim(),
+      symbol: typeof item.symbol === "string" ? item.symbol : null,
+      status: typeof item.status === "string" ? item.status : "Current",
+      segment: typeof item.segment === "string" ? item.segment : null,
+      issueType: typeof item.issueType === "string" ? item.issueType : null,
+      issueStartDate: typeof item.issueStartDate === "string" ? item.issueStartDate : null,
+      issueEndDate: typeof item.issueEndDate === "string" ? item.issueEndDate : null,
+      issuePrice: typeof item.issuePrice === "string" ? item.issuePrice : null,
+      subscription: Number.isFinite(subscription) ? subscription : null,
+    }];
+  });
 }
 
 // Convert a dollar-per-ounce price into rupees per 10 g (gold) or per kg (silver).
@@ -93,7 +140,7 @@ export function evaluate(gold, silver, cfg) {
 }
 
 export async function collect(cfg, quoteFn = fetchQuote) {
-  const out = { fetchedAt: new Date().toISOString(), quotes: {}, errors: {} };
+  const out = { fetchedAt: new Date().toISOString(), quotes: {}, ipoIssues: [], errors: {} };
   await Promise.all(
     Object.entries(SYMBOLS).map(async ([key, sym]) => {
       try {
@@ -103,12 +150,47 @@ export async function collect(cfg, quoteFn = fetchQuote) {
       }
     })
   );
+  const ipoResults = await Promise.all(
+    Object.entries(NSE_IPO_URLS).map(async ([kind, url]) => {
+      try {
+        return { kind, issues: await fetchIpoIssues(url) };
+      } catch (e) {
+        out.errors[`ipo_${kind}`] = String(e.message || e);
+        return { kind, issues: [] };
+      }
+    })
+  );
+  const seenIpos = new Set();
+  out.ipoIssues = ipoResults.flatMap(({ kind, issues }) =>
+    issues
+      .filter((item) => kind === "upcoming" ? item.status.toLowerCase() === "forthcoming" : item.status.toLowerCase() === "active")
+      .filter((item) => {
+        const key = `${item.symbol || item.companyName}|${item.issueStartDate || ""}`;
+        if (seenIpos.has(key)) return false;
+        seenIpos.add(key);
+        return true;
+      })
+  );
+  out.ipoFetchedAt = new Date().toISOString();
   const q = out.quotes;
   if (q.goldUsd && q.usdinr) {
     out.goldInrPer10g = toInr(q.goldUsd.price, q.usdinr.price, cfg.goldPremiumPct, 10);
   }
   if (q.silverUsd && q.usdinr) {
     out.silverInrPerKg = toInr(q.silverUsd.price, q.usdinr.price, cfg.silverPremiumPct, 1000);
+  }
+  if (q.usdinr?.history) {
+    const fxByDay = new Map(q.usdinr.history.map((point) => [new Date(point.time).toISOString().slice(0, 10), point.close]));
+    for (const [sourceKey, targetKey, grams, premium] of [
+      ["goldUsd", "goldHistory", 10, cfg.goldPremiumPct],
+      ["silverUsd", "silverHistory", 1000, cfg.silverPremiumPct],
+    ]) {
+      out[targetKey] = (q[sourceKey]?.history || []).flatMap((point) => {
+        const day = new Date(point.time).toISOString().slice(0, 10);
+        const fx = fxByDay.get(day);
+        return Number.isFinite(fx) ? [{ time: point.time, price: toInr(point.close, fx, premium, grams) }] : [];
+      });
+    }
   }
   if (out.goldInrPer10g != null && out.silverInrPerKg != null) {
     out.alertState = evaluate(out.goldInrPer10g, out.silverInrPerKg, cfg);

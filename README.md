@@ -1,6 +1,6 @@
-# Market and IPO Desk
+# Marketwise — Indian investing dashboard
 
-A static GitHub Pages dashboard with market, gold, silver and IPO information.
+A beginner-oriented static dashboard for Indian market prices, gold and silver history, a small stock watchlist, mutual-fund NAV history and transparent technical indicators. It avoids fabricating financial data or treating estimates as guaranteed returns.
 
 ## Publish
 
@@ -10,9 +10,13 @@ A static GitHub Pages dashboard with market, gold, silver and IPO information.
 4. Open **Actions → Update and publish market desk** and run the workflow.
 5. Open the Pages URL shown under **Settings → Pages**.
 
-## Live data
+## Data sources and refresh
 
-The GitHub Actions workflow in `.github/workflows/live-data.yml` runs `market-live.mjs` every 30 minutes, commits `data.json`, and deploys the website to GitHub Pages.
+The GitHub Actions workflow in `.github/workflows/live-data.yml` runs `market-live.mjs` every 30 minutes, commits `data.json`, and deploys the site. The Node collector downloads approximately one year of daily Yahoo Finance chart history for Nifty, Sensex, gold/silver futures, USD/INR, Brent and a six-company Indian stock watchlist. It also fetches current/open and forthcoming IPO issues from NSE's public endpoints and writes names, status, dates, price bands, segment and issue type into `data.json`; the browser reloads that snapshot every 15 minutes. IPO availability therefore depends on the next successful scheduled workflow run (or a manual workflow run), not a direct browser request to NSE. The page labels metal values as indicative converted COMEX futures—not MCX/shop quotes—and displays the snapshot timestamp and stale-data warning.
+
+Mutual-fund search and NAV history are requested from the free MFAPI.in service in the browser. The service provides scheme NAV records, but this dashboard does not claim to have live AUM or expense ratios. If either external service is unavailable, the dashboard shows an error rather than inventing data.
+
+IPO names, dates, price bands and issue details are fetched dynamically from the NSE current-issue and all-upcoming-issues APIs. A failed IPO fetch is reported separately so it does not prevent market data from being collected. NSE does not provide the IPO's audited three-year financials in this feed; the dashboard does not invent an IPO score or return forecast. Use the SEBI DRHP/RHP filings and the NSE issue page to verify financials and final offer details.
 
 For local testing:
 
@@ -21,4 +25,12 @@ node market-live.mjs
 python -m http.server 8000
 ```
 
-Open `http://localhost:8000/market-ipo-desk.html`.
+Open `http://localhost:8000/` (or `http://localhost:8000/dashboard.html`). The root `index.html` redirects to the dashboard. Node 18 or newer is required for the collector; no npm packages are needed by the collector. You can also use any local static HTTP server. The page cannot fetch the local JSON when opened directly as a `file://` URL.
+
+## Signals and limitations
+
+- Metal and stock labels use a simple technical rule based on the 50/200-day moving averages and 14-day RSI. They are educational watch signals, not buy/sell instructions or price forecasts.
+- Stock risk filters and scores use price volatility/trend only. Revenue, profit, debt, valuation and sector outlook require current filings and are not represented as assessed.
+- Mutual-fund 1/3/5/10-year figures are historical point-to-point NAV CAGR, before investor taxes and exit loads. XIRR is calculated only from cash flows entered by the user.
+- The weighted scorecard uses the requested 30/20/15/20/15 weights but asks the user to enter evidence-based ratings. Partial scores are marked; missing financial data is not silently assigned a score.
+- Browser alerts require permission and the page to remain open. No alert is a promise of profit. The site is informational, not personalized investment advice.
