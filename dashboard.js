@@ -98,6 +98,10 @@
     canvas.width = Math.max(1, Math.round(rect.width * ratio));
     canvas.height = Math.max(1, Math.round(rect.height * ratio));
     const ctx = canvas.getContext('2d');
+    const palette = getComputedStyle(document.documentElement);
+    const chartLabel = palette.getPropertyValue('--chart-label').trim();
+    const chartGrid = palette.getPropertyValue('--chart-grid').trim();
+    const chartGreen = palette.getPropertyValue('--green').trim();
     ctx.scale(ratio, ratio);
     const width = rect.width, height = rect.height;
     ctx.clearRect(0, 0, width, height);
@@ -106,7 +110,7 @@
     const cutoff = Date.now() - days * 864e5;
     const points = all.filter(p => p.time >= cutoff);
     if (points.length < 2) {
-      ctx.fillStyle = '#69766f'; ctx.font = '13px DM Sans'; ctx.fillText('No historical chart data in the current snapshot.', 12, 28);
+      ctx.fillStyle = palette.getPropertyValue('--muted').trim(); ctx.font = '13px DM Sans'; ctx.fillText('No historical chart data in the current snapshot.', 12, 28);
       $('#metal-summary').textContent = 'Run the scheduled market data workflow to populate history.';
       return;
     }
@@ -117,19 +121,19 @@
     const low = min - spread * .08, high = max + spread * .08;
     const x = i => pad.l + i / (points.length - 1) * (width - pad.l - pad.r);
     const y = v => pad.t + (high - v) / (high - low) * (height - pad.t - pad.b);
-    ctx.font = '11px DM Mono'; ctx.fillStyle = '#849087'; ctx.strokeStyle = '#e8ede9'; ctx.lineWidth = 1;
+    ctx.font = '11px DM Mono'; ctx.fillStyle = chartLabel; ctx.strokeStyle = chartGrid; ctx.lineWidth = 1;
     for (let i = 0; i <= 3; i++) {
       const value = low + (high - low) * i / 3, yy = y(value);
       ctx.beginPath(); ctx.moveTo(pad.l, yy); ctx.lineTo(width - pad.r, yy); ctx.stroke();
       ctx.fillText(Math.round(value).toLocaleString('en-IN'), 2, yy + 4);
     }
     const gradient = ctx.createLinearGradient(0, pad.t, 0, height - pad.b);
-    gradient.addColorStop(0, 'rgba(20,108,83,.20)'); gradient.addColorStop(1, 'rgba(20,108,83,0)');
+    gradient.addColorStop(0, `color-mix(in srgb, ${chartGreen} 20%, transparent)`); gradient.addColorStop(1, 'transparent');
     ctx.beginPath(); points.forEach((point, i) => i ? ctx.lineTo(x(i), y(point.price)) : ctx.moveTo(x(i), y(point.price)));
     ctx.lineTo(x(points.length - 1), height - pad.b); ctx.lineTo(x(0), height - pad.b); ctx.closePath(); ctx.fillStyle = gradient; ctx.fill();
     ctx.beginPath(); points.forEach((point, i) => i ? ctx.lineTo(x(i), y(point.price)) : ctx.moveTo(x(i), y(point.price)));
-    ctx.strokeStyle = '#146c53'; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = '#849087'; ctx.fillText(dateFmt(points[0].time), pad.l, height - 5);
+    ctx.strokeStyle = chartGreen; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = chartLabel; ctx.fillText(dateFmt(points[0].time), pad.l, height - 5);
     const end = dateFmt(points.at(-1).time); ctx.fillText(end, Math.max(pad.l, width - ctx.measureText(end).width - 3), height - 5);
     const change = (points.at(-1).price / points[0].price - 1) * 100;
     $('#metal-summary').textContent = `${points.length} daily points · ${pct(change)} over selected period`;
@@ -383,6 +387,25 @@
     $('#score-reason').textContent = 'Weighted score calculated from your inputs. This framework is a checklist, not a forecast or personalized recommendation. Confirm each rating with dated primary-source evidence.';
   }
 
+  const themeToggle = $('#theme-toggle');
+  function applyTheme(theme, save = true) {
+    document.documentElement.dataset.theme = theme;
+    const isDark = theme === 'dark';
+    themeToggle.textContent = isDark ? '☀ Light' : '☾ Dark';
+    themeToggle.setAttribute('aria-pressed', String(isDark));
+    themeToggle.title = `Switch to ${isDark ? 'light' : 'dark'} mode`;
+    const themeColor = document.querySelector('meta[name="theme-color"]');
+    if (themeColor) themeColor.content = isDark ? '#111815' : '#f6f7f4';
+    if (save) { try { localStorage.setItem('mw-theme', theme); } catch {} }
+    drawChart();
+  }
+  const savedTheme = document.documentElement.dataset.theme;
+  const initialTheme = savedTheme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  applyTheme(initialTheme, false);
+  themeToggle.addEventListener('click', () => {
+    const currentlyDark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    applyTheme(currentlyDark ? 'light' : 'dark');
+  });
   $('#refresh-data').addEventListener('click', loadSnapshot);
   $('#metal-switch').addEventListener('click', event => { const button = event.target.closest('button[data-metal]'); if (!button) return; metal = button.dataset.metal; $$('button', $('#metal-switch')).forEach(b => b.classList.toggle('active', b === button)); renderMetals(); });
   $('#period-switch').addEventListener('click', event => { const button = event.target.closest('button[data-period]'); if (!button) return; period = button.dataset.period; $$('button', $('#period-switch')).forEach(b => b.classList.toggle('active', b === button)); drawChart(); });
