@@ -83,7 +83,7 @@
       $('#market-cards').append(card);
     }
     const fetched = new Date(snapshot?.fetchedAt || NaN);
-    $('#updated-at').textContent = Number.isNaN(fetched.getTime()) ? 'Snapshot unavailable' : `Updated ${fetched.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })} IST`;
+    $('#updated-at').textContent = Number.isNaN(fetched.getTime()) ? 'Snapshot unavailable' : `Snapshot generated ${fetched.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })} IST`;
     const ageHrs = (Date.now() - fetched.getTime()) / 36e5;
     $('#market-status').textContent = Number.isFinite(ageHrs) ? ageHrs > 24 ? `Snapshot is ${Math.floor(ageHrs / 24)} day(s) old` : ageHrs < 1 ? 'Recently collected prices' : `Snapshot is ${Math.floor(ageHrs)} hour(s) old` : 'No timestamp available';
     const notice = $('#data-notice');
@@ -245,7 +245,10 @@
     }
   }
   async function loadSnapshot() {
-    $('#refresh-data').disabled = true;
+    const button = $('#refresh-data');
+    button.disabled = true;
+    button.textContent = 'Checking…';
+    $('#refresh-status').textContent = 'Checking published snapshot…';
     try {
       const response = await fetch(`./data.json?t=${Date.now()}`, { cache: 'no-store' });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -253,11 +256,17 @@
       if (!data || !data.quotes || !data.fetchedAt) throw new Error('Data snapshot is missing required fields');
       snapshot = data;
       renderMarket(); renderMetals(); renderStocks(); renderIpos();
+      const checkedAt = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      $('#refresh-status').textContent = `Checked ${checkedAt} IST`;
     } catch (error) {
       $('#data-notice').classList.add('error');
       $('#data-notice').textContent = `Could not load data.json (${error.message}). Run the scheduled workflow or open this site through a local web server.`;
       $('#market-status').textContent = 'Price feed unavailable';
-    } finally { $('#refresh-data').disabled = false; }
+      $('#refresh-status').textContent = 'Snapshot check failed';
+    } finally {
+      button.disabled = false;
+      button.textContent = '↻ Check for updates';
+    }
   }
 
   async function searchFunds() {
