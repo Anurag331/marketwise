@@ -10,6 +10,25 @@
   let period = '3m';
   let fundCache = [];
   let notificationState = '';
+  let hasRenderedSnapshot = false;
+
+  function animatePrice(node, target) {
+    const format = value => value.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+    if (hasRenderedSnapshot || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      node.textContent = format(target);
+      return;
+    }
+    const started = performance.now();
+    const duration = 220;
+    node.classList.add('counting');
+    const tick = now => {
+      const progress = Math.min(1, (now - started) / duration);
+      node.textContent = format(target * (1 - (1 - progress) ** 3));
+      if (progress < 1) requestAnimationFrame(tick);
+      else node.classList.remove('counting');
+    };
+    requestAnimationFrame(tick);
+  }
 
   function movingAverage(values, n) {
     if (values.length < n) return null;
@@ -65,7 +84,9 @@
       card.className = 'card metric';
       card.innerHTML = `<div class="label"></div><div class="value"></div><div class="change"></div><div class="small"></div>`;
       $('.label', card).textContent = label;
-      $('.value', card).textContent = quote ? `${Number(quote.price).toLocaleString('en-IN', { maximumFractionDigits: 2 })}${key === 'usdinr' ? '' : ''}` : 'Unavailable';
+      const value = $('.value', card);
+      if (quote && Number.isFinite(quote.price)) animatePrice(value, quote.price);
+      else value.textContent = 'Unavailable';
       const change = $('.change', card);
       if (Number.isFinite(quote?.changePct)) {
         change.textContent = `${pct(quote.changePct)} today`;
@@ -74,6 +95,7 @@
       $('.small', card).textContent = key === 'usdinr' ? 'Rupees per US dollar' : key === 'brent' ? 'USD per barrel' : 'Index points';
       $('#market-cards').append(card);
     }
+    hasRenderedSnapshot = true;
     const fetched = new Date(snapshot?.fetchedAt || NaN);
     $('#updated-at').textContent = Number.isNaN(fetched.getTime()) ? 'Snapshot unavailable' : `Snapshot generated ${fetched.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })} IST`;
     const ageHrs = (Date.now() - fetched.getTime()) / 36e5;
@@ -277,14 +299,15 @@
         const subscriptionNote = document.createElement('div'); subscriptionNote.className = 'small'; subscriptionNote.textContent = `Subscription: ${subscription} (NSE snapshot)`;
         card.append(meta, subscriptionNote);
       } else card.append(meta);
-      const source = document.createElement('a'); source.href = 'https://www.nseindia.com/market-data/all-upcoming-issues-ipo'; source.target = '_blank'; source.rel = 'noopener'; source.textContent = 'Verify on NSE ↗'; source.className = 'small';
+      const source = document.createElement('a'); source.href = 'https://www.nseindia.com/market-data/all-upcoming-issues-ipo'; source.target = '_blank'; source.rel = 'noopener'; source.textContent = 'Verify on NSE'; source.className = 'small';
       card.append(source); list.append(card);
     }
   }
   async function loadSnapshot() {
     const button = $('#refresh-data');
+    const buttonLabel = $('.refresh-label', button);
     button.disabled = true;
-    button.textContent = 'Checking…';
+    buttonLabel.textContent = 'Checking…';
     $('#refresh-status').textContent = 'Checking published snapshot…';
     try {
       const response = await fetch(`./data.json?t=${Date.now()}`, { cache: 'no-store' });
@@ -301,9 +324,25 @@
       $('#data-notice').textContent = `Could not load data.json (${error.message}). Run the scheduled workflow or open this site through a local web server.`;
       $('#market-status').textContent = 'Price feed unavailable';
       $('#refresh-status').textContent = 'Snapshot check failed';
+      $('#stock-universe-status').textContent = 'Stock data unavailable';
+      const emptyMarket = document.createElement('div');
+      emptyMarket.className = 'card empty';
+      emptyMarket.textContent = 'Market snapshot unavailable. Check your connection and try again.';
+      $('#market-cards').replaceChildren(emptyMarket);
+      const emptyStocks = document.createElement('div');
+      emptyStocks.className = 'card empty';
+      emptyStocks.textContent = 'Stock quotes unavailable until the snapshot loads.';
+      $('#stock-cards').replaceChildren(emptyStocks);
+      const emptyRow = document.createElement('tr');
+      const emptyCell = document.createElement('td');
+      emptyCell.colSpan = 8;
+      emptyCell.className = 'muted';
+      emptyCell.textContent = 'Stock data unavailable.';
+      emptyRow.append(emptyCell);
+      $('#stock-rows').replaceChildren(emptyRow);
     } finally {
       button.disabled = false;
-      button.textContent = '↻ Check for updates';
+      buttonLabel.textContent = 'Check for updates';
     }
   }
 
@@ -425,17 +464,26 @@
   function applyTheme(theme, save = true) {
     document.documentElement.dataset.theme = theme;
     const isDark = theme === 'dark';
-    themeToggle.textContent = isDark ? '☀ Light' : '☾ Dark';
+    $('#theme-label').textContent = isDark ? 'Light mode' : 'Dark mode';
     themeToggle.setAttribute('aria-pressed', String(isDark));
+    themeToggle.setAttribute('aria-label', `Switch to ${isDark ? 'light' : 'dark'} mode`);
     themeToggle.title = `Switch to ${isDark ? 'light' : 'dark'} mode`;
+    $('.theme-icon', themeToggle).innerHTML = isDark
+      ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>'
+      : '<path d="M20.2 15.4A8.5 8.5 0 0 1 8.6 3.8 8.5 8.5 0 1 0 20.2 15.4Z"/>';
     const themeColor = document.querySelector('meta[name="theme-color"]');
-    if (themeColor) themeColor.content = isDark ? '#111815' : '#f6f7f4';
+    if (themeColor) themeColor.content = isDark ? '#10171c' : '#f5f7f8';
     if (save) { try { localStorage.setItem('mw-theme', theme); } catch {} }
     drawChart();
   }
   const savedTheme = document.documentElement.dataset.theme;
   const initialTheme = savedTheme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   applyTheme(initialTheme, false);
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', event => {
+    let preference = '';
+    try { preference = localStorage.getItem('mw-theme') || ''; } catch {}
+    if (!preference) applyTheme(event.matches ? 'dark' : 'light', false);
+  });
   themeToggle.addEventListener('click', () => {
     const currentlyDark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches);
     applyTheme(currentlyDark ? 'light' : 'dark');
