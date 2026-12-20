@@ -5,14 +5,6 @@
   const money = (value, digits = 2) => Number.isFinite(value) ? '₹' + value.toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits }) : '—';
   const pct = (value) => Number.isFinite(value) ? `${value >= 0 ? '+' : ''}${value.toFixed(2)}%` : '—';
   const dateFmt = (value) => new Date(value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' });
-  const STOCKS = [
-    ['reliance', 'Reliance Industries', 'Energy, retail & telecom'],
-    ['tcs', 'Tata Consultancy Services', 'IT services'],
-    ['hdfcbank', 'HDFC Bank', 'Banking'],
-    ['icicibank', 'ICICI Bank', 'Banking'],
-    ['infosys', 'Infosys', 'IT services'],
-    ['larsentoubro', 'Larsen & Toubro', 'Engineering & infrastructure'],
-  ];
   let snapshot = null;
   let metal = 'gold';
   let period = '3m';
@@ -174,9 +166,12 @@
     const rows = $('#stock-rows'); rows.replaceChildren();
     const budget = Number($('#budget-filter').value) || Infinity;
     const risk = $('#risk-filter').value;
-    let shown = 0;
-    for (const [key, name, sector] of STOCKS) {
-      const q = snapshot.quotes?.[key];
+    const industry = $('#industry-filter').value;
+    const sortBy = $('#stock-sort').value;
+    const matches = [];
+    for (const stock of snapshot.stocks || []) {
+      const { companyName: name, industry: sector, quote: q } = stock;
+      if (industry !== 'all' && sector !== industry) continue;
       if (!q || !Number.isFinite(q.price)) continue;
       const hist = q.history || [];
       const closes = hist.map(x => x.close);
@@ -185,12 +180,34 @@
       const vol = volatility(closes);
       const riskLabel = vol === null ? 'Insufficient history' : vol < 25 ? 'Lower price swings' : 'Higher price swings';
       if (q.price > budget || (risk === 'low' && vol !== null && vol >= 25) || (risk === 'high' && (vol === null || vol < 25))) continue;
-      shown++;
+      matches.push({ name, sector, q, oneYear, assessed, riskLabel });
+    }
+    matches.sort((a, b) => {
+      if (sortBy === 'name') return a.name.localeCompare(b.name);
+      const aValue = sortBy === 'return' ? a.oneYear : a.assessed.score;
+      const bValue = sortBy === 'return' ? b.oneYear : b.assessed.score;
+      if (aValue === null) return bValue === null ? a.name.localeCompare(b.name) : 1;
+      if (bValue === null) return -1;
+      return bValue - aValue || a.name.localeCompare(b.name);
+    });
+    let rankPosition = 0;
+    let rankedCount = 0;
+    let previousRankValue;
+    matches.forEach(({ name, sector, q, oneYear, assessed, riskLabel }) => {
+      const rankValue = sortBy === 'return' ? oneYear : assessed.score;
+      if (sortBy !== 'name' && rankValue !== null) {
+        rankedCount++;
+        if (rankValue !== previousRankValue) rankPosition = rankedCount;
+        previousRankValue = rankValue;
+      }
+      const rank = sortBy === 'name' ? 'A–Z' : rankValue === null ? '—' : `#${rankPosition}`;
       const article = document.createElement('article'); article.className = 'card stock-card';
       const top = document.createElement('div'); top.className = 'stock-top';
       const title = document.createElement('div'); title.innerHTML = '<div class="stock-name"></div><div class="small"></div><div class="stock-price"></div>';
       $('.stock-name', title).textContent = name; $('.small', title).textContent = sector; $('.stock-price', title).textContent = money(q.price);
-      const tag = document.createElement('span'); setTag(tag, assessed.label, assessed.type); top.append(title, tag); article.append(top);
+      const badges = document.createElement('div'); badges.className = 'stock-badges';
+      const rankTag = document.createElement('span'); rankTag.className = 'rank-tag'; rankTag.textContent = rank === '—' ? 'Unranked' : rank;
+      const tag = document.createElement('span'); setTag(tag, assessed.label, assessed.type); badges.append(rankTag, tag); top.append(title, badges); article.append(top);
       const foot = document.createElement('div'); foot.className = 'stock-foot';
       const change = document.createElement('span'); change.className = `change ${oneYear >= 0 ? 'positive' : 'negative'}`; change.textContent = `${pct(oneYear)} · 1Y historical`;
       const score = document.createElement('span'); score.className = 'small'; score.textContent = assessed.score === null ? 'Score —' : `Trend score ${assessed.score}/100`;
@@ -198,11 +215,27 @@
       const reason = document.createElement('div'); reason.className = 'small'; reason.textContent = `${riskLabel}. Signal: ${assessed.why}`; article.append(reason);
       cards.append(article);
       const tr = document.createElement('tr');
-      [name, money(q.price), pct(oneYear), assessed.label, riskLabel, assessed.score === null ? '—' : `${assessed.score}/100`].forEach(text => { const td = document.createElement('td'); td.textContent = text; tr.append(td); });
+      [rank, name, sector, money(q.price), pct(oneYear), assessed.label, riskLabel, assessed.score === null ? '—' : `${assessed.score}/100`].forEach(text => { const td = document.createElement('td'); td.textContent = text; tr.append(td); });
       rows.append(tr);
+    });
+    if (!matches.length) {
+      const empty = document.createElement('div'); empty.className = 'card empty';
+      empty.textContent = snapshot.errors?.stock_universe ? 'The Nifty constituent feed could not be loaded. The dashboard will try again with the next data refresh.' : !snapshot.stocks?.length ? 'No stock constituent data is in this snapshot yet. Run the market-data workflow to populate it.' : 'No stocks match these filters or have a usable quote. Try clearing filters.';
+      cards.append(empty);
     }
-    if (!shown) cards.innerHTML = '<div class="card empty">No stocks match these filters, or no quotes were collected. Try clearing filters.</div>';
-    if (!rows.children.length) { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 6; td.className = 'muted'; td.textContent = 'No stock quotes match the selected filters.'; tr.append(td); rows.append(tr); }
+    if (!rows.children.length) { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 8; td.className = 'muted'; td.textContent = 'No stock quotes match the selected filters.'; tr.append(td); rows.append(tr); }
+  }
+  function updateIndustryOptions() {
+    const select = $('#industry-filter');
+    const selected = select.value;
+    const industries = [...new Set((snapshot?.stocks || []).map(stock => stock.industry).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    select.replaceChildren(new Option('All industries', 'all'));
+    industries.forEach(value => select.add(new Option(value, value)));
+    select.value = industries.includes(selected) ? selected : 'all';
+    const fetched = new Date(snapshot?.stockUniverseFetchedAt || NaN);
+    $('#stock-universe-status').textContent = Number.isNaN(fetched.getTime())
+      ? snapshot?.errors?.stock_universe ? 'Nifty 50 constituents unavailable' : `${snapshot?.stockUniverse || 'Stock'} data timestamp unavailable`
+      : `${snapshot?.stockUniverse || 'Stock universe'} · refreshed ${fetched.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })} IST`;
   }
   function renderIpos() {
     const list = $('#ipo-list');
@@ -259,6 +292,7 @@
       const data = await response.json();
       if (!data || !data.quotes || !data.fetchedAt) throw new Error('Data snapshot is missing required fields');
       snapshot = data;
+      updateIndustryOptions();
       renderMarket(); renderMetals(); renderStocks(); renderIpos();
       const checkedAt = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit' });
       $('#refresh-status').textContent = `Checked ${checkedAt} IST`;
@@ -409,6 +443,7 @@
   $('#refresh-data').addEventListener('click', loadSnapshot);
   $('#metal-switch').addEventListener('click', event => { const button = event.target.closest('button[data-metal]'); if (!button) return; metal = button.dataset.metal; $$('button', $('#metal-switch')).forEach(b => b.classList.toggle('active', b === button)); renderMetals(); });
   $('#period-switch').addEventListener('click', event => { const button = event.target.closest('button[data-period]'); if (!button) return; period = button.dataset.period; $$('button', $('#period-switch')).forEach(b => b.classList.toggle('active', b === button)); drawChart(); });
+  $('#industry-filter').addEventListener('change', renderStocks); $('#stock-sort').addEventListener('change', renderStocks);
   $('#risk-filter').addEventListener('change', renderStocks); $('#budget-filter').addEventListener('input', renderStocks);
   $('#fund-search').addEventListener('click', searchFunds); $('#fund-query').addEventListener('keydown', event => { if (event.key === 'Enter') searchFunds(); });
   $('#fund-results').addEventListener('change', event => loadFund(event.target.value));

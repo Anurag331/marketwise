@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // market-live.mjs
-// Pulls live Nifty, Sensex, gold, silver, Brent and USD/INR, converts gold and
-// silver to rupees, and alerts when BOTH are at or below your low levels.
+// Pulls market quotes and Nifty 50 constituents, converts gold and silver to
+// rupees, and alerts when BOTH are at or below your low levels.
 //
 // Needs Node 18 or newer. No packages to install.
 //
@@ -35,13 +35,9 @@ export const SYMBOLS = {
   silverUsd: "SI=F",
   brent: "BZ=F",
   usdinr: "USDINR=X",
-  reliance: "RELIANCE.NS",
-  tcs: "TCS.NS",
-  hdfcbank: "HDFCBANK.NS",
-  icicibank: "ICICIBANK.NS",
-  infosys: "INFY.NS",
-  larsentoubro: "LT.NS",
 };
+
+export const NIFTY50_CONSTITUENTS_URL = "https://www.niftyindices.com/IndexConstituent/ind_nifty50list.csv";
 
 export const NSE_IPO_URLS = {
   current: "https://www.nseindia.com/api/ipo-current-issue",
@@ -96,6 +92,66 @@ async function fetchQuote(symbol) {
   return parseQuote(await res.json());
 }
 
+export function parseConstituentsCsv(csv) {
+  const rows = [];
+  let row = [], field = "", quoted = false;
+  for (let i = 0; i < csv.length; i++) {
+    const char = csv[i];
+    if (quoted && char === '"' && csv[i + 1] === '"') { field += '"'; i++; }
+    else if (char === '"') quoted = !quoted;
+    else if (char === "," && !quoted) { row.push(field.trim()); field = ""; }
+    else if ((char === "\n" || char === "\r") && !quoted) {
+      row.push(field.trim());
+      if (row.some(Boolean)) rows.push(row);
+      row = []; field = "";
+      if (char === "\r" && csv[i + 1] === "\n") i++;
+    } else field += char;
+  }
+  row.push(field.trim());
+  if (row.some(Boolean)) rows.push(row);
+  if (rows.length < 2) throw new Error("Nifty constituent CSV is empty");
+  const headers = rows[0].map((header) => header.replace(/^\uFEFF/, "").toLowerCase());
+  const symbolIndex = headers.indexOf("symbol");
+  const nameIndex = headers.indexOf("company name");
+  const industryIndex = headers.indexOf("industry");
+  const seriesIndex = headers.indexOf("series");
+  if (symbolIndex < 0 || nameIndex < 0 || industryIndex < 0) throw new Error("Nifty constituent CSV has unexpected columns");
+  return rows.slice(1).flatMap((values) => {
+    const symbol = values[symbolIndex]?.trim();
+    const companyName = values[nameIndex]?.trim();
+    const industry = values[industryIndex]?.trim();
+    const series = seriesIndex < 0 ? "EQ" : values[seriesIndex]?.trim();
+    return symbol && companyName && industry && series === "EQ" ? [{ symbol, companyName, industry }] : [];
+  });
+}
+
+export async function fetchConstituents(fetchFn = fetch) {
+  const res = await fetchFn(NIFTY50_CONSTITUENTS_URL, {
+    headers: { "User-Agent": "Mozilla/5.0 (compatible; Marketwise/1.0)", Accept: "text/csv,*/*" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error("Nifty constituent feed HTTP " + res.status);
+  return parseConstituentsCsv(await res.text());
+}
+
+export async function fetchStockQuotes(constituents, quoteFn = fetchQuote, concurrency = 5) {
+  const stocks = [];
+  const errors = {};
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, constituents.length) }, async () => {
+    while (next < constituents.length) {
+      const constituent = constituents[next++];
+      try {
+        const quote = await quoteFn(constituent.symbol + ".NS");
+        stocks.push({ ...constituent, quote });
+      } catch (error) {
+        errors["stock_" + constituent.symbol] = String(error.message || error);
+      }
+    }
+  }));
+  return { stocks, errors };
+}
+
 export async function fetchIpoIssues(url, fetchFn = fetch) {
   const res = await fetchFn(url, {
     headers: {
@@ -139,7 +195,7 @@ export function evaluate(gold, silver, cfg) {
   return "none";
 }
 
-export async function collect(cfg, quoteFn = fetchQuote) {
+export async function collect(cfg, quoteFn = fetchQuote, constituentFn = fetchConstituents) {
   const out = { fetchedAt: new Date().toISOString(), quotes: {}, ipoIssues: [], errors: {} };
   await Promise.all(
     Object.entries(SYMBOLS).map(async ([key, sym]) => {
@@ -150,6 +206,17 @@ export async function collect(cfg, quoteFn = fetchQuote) {
       }
     })
   );
+  try {
+    const constituents = await constituentFn();
+    out.stockUniverse = "NIFTY 50";
+    out.stockUniverseFetchedAt = new Date().toISOString();
+    const stockResults = await fetchStockQuotes(constituents, quoteFn);
+    out.stocks = stockResults.stocks;
+    Object.assign(out.errors, stockResults.errors);
+  } catch (error) {
+    out.stocks = [];
+    out.errors.stock_universe = String(error.message || error);
+  }
   const ipoResults = await Promise.all(
     Object.entries(NSE_IPO_URLS).map(async ([kind, url]) => {
       try {
