@@ -85,14 +85,18 @@
       card.innerHTML = `<div class="label"></div><div class="value"></div><div class="change"></div><div class="small"></div>`;
       $('.label', card).textContent = label;
       const value = $('.value', card);
-      if (quote && Number.isFinite(quote.price)) animatePrice(value, quote.price);
-      else value.textContent = 'Unavailable';
+      if (quote && Number.isFinite(quote.price)) {
+        const displayValue = key === 'brent' && Number.isFinite(q.usdinr?.price)
+          ? quote.price * q.usdinr.price
+          : quote.price;
+        animatePrice(value, displayValue);
+      } else value.textContent = 'Unavailable';
       const change = $('.change', card);
       if (Number.isFinite(quote?.changePct)) {
         change.textContent = `${pct(quote.changePct)} today`;
         change.className = `change ${quote.changePct >= 0 ? 'positive' : 'negative'}`;
       } else change.textContent = 'Change unavailable';
-      $('.small', card).textContent = key === 'usdinr' ? 'Rupees per US dollar' : key === 'brent' ? 'USD per barrel' : 'Index points';
+      $('.small', card).textContent = key === 'usdinr' ? 'Rupees per US dollar' : key === 'brent' ? 'Approx. rupees per barrel' : 'Index points';
       $('#market-cards').append(card);
     }
     hasRenderedSnapshot = true;
@@ -157,7 +161,7 @@
     const isGold = metal === 'gold';
     const current = isGold ? snapshot.goldInrPer10g : snapshot.silverInrPerKg;
     const hist = historyFor(metal).map(x => x.price);
-    $('#chart-asset-name').textContent = isGold ? 'Gold · indicative ₹ / 10 g' : 'Silver · indicative ₹ / kg';
+    $('#chart-asset-name').textContent = isGold ? 'Gold · India estimate ₹ / 10 g' : 'Silver · India estimate ₹ / kg';
     $('#chart-current').textContent = Number.isFinite(current) ? money(current, 0) : 'Price unavailable';
     $('#gold-reference').textContent = Number.isFinite(snapshot.goldInrPer10g) ? money(snapshot.goldInrPer10g, 0) : '—';
     $('#silver-reference').textContent = Number.isFinite(snapshot.silverInrPerKg) ? money(snapshot.silverInrPerKg, 0) : '—';

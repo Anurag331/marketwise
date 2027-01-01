@@ -12,16 +12,16 @@
 // Settings are read from environment variables (all optional):
 //   GOLD_LOW=127000          gold buy zone, rupees per 10 g
 //   SILVER_LOW=155000        silver buy zone, rupees per kg
-//   GOLD_PREMIUM_PCT=0       extra % to add for import duty and local premium
-//   SILVER_PREMIUM_PCT=0     same for silver
+//   GOLD_PREMIUM_PCT=12       estimated India premium for gold
+//   SILVER_PREMIUM_PCT=6      estimated India premium for silver
 //   NTFY_TOPIC=your-random-topic       push alert through ntfy.sh (free)
 //   TELEGRAM_BOT_TOKEN=...  TELEGRAM_CHAT_ID=...   push alert through Telegram
 //
 // Data source: Yahoo Finance's unofficial chart endpoint. It has no key and no
 // promise of staying up. Gold and silver come from COMEX futures in US dollars,
-// converted with the USD/INR rate. That price is NOT the MCX price: it leaves
-// out import duty, GST and dealer premium. Calibrate with the *_PREMIUM_PCT
-// settings (see README text printed with --help).
+// converted with the USD/INR rate. Values are India estimates, not live
+// MCX or jewellery-shop quotes, and the premium must be calibrated for the
+// applicable import duty, GST and local dealer premium.
 
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
@@ -53,8 +53,8 @@ export function readConfig(env = process.env) {
   return {
     goldLow: num(env.GOLD_LOW, 127000),
     silverLow: num(env.SILVER_LOW, 155000),
-    goldPremiumPct: num(env.GOLD_PREMIUM_PCT, 0),
-    silverPremiumPct: num(env.SILVER_PREMIUM_PCT, 0),
+    goldPremiumPct: num(env.GOLD_PREMIUM_PCT, 12),
+    silverPremiumPct: num(env.SILVER_PREMIUM_PCT, 6),
     ntfyTopic: env.NTFY_TOPIC || "",
     tgToken: env.TELEGRAM_BOT_TOKEN || "",
     tgChat: env.TELEGRAM_CHAT_ID || "",
@@ -296,7 +296,7 @@ export function render(d, cfg) {
   lines.push(label[d.alertState]);
   const errs = Object.entries(d.errors);
   if (errs.length) lines.push("Errors: " + errs.map(([k, v]) => k + " (" + v + ")").join(", "));
-  lines.push("Gold and silver here are COMEX prices converted to rupees. They are not MCX or shop prices.");
+  lines.push("Gold and silver are India estimates: COMEX prices converted to rupees with an import-duty/GST/dealer premium, not live MCX or shop prices.");
   return lines.join("\n");
 }
 

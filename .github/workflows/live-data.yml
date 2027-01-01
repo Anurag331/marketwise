@@ -37,6 +37,9 @@ jobs:
 
       - name: Fetch market prices and NSE IPO issues
         run: node market-live.mjs
+        env:
+          GOLD_PREMIUM_PCT: "12"
+          SILVER_PREMIUM_PCT: "6"
 
       - name: Commit and push data.json
         run: |
